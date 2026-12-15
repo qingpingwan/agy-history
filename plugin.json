@@ -1,0 +1,18 @@
+{
+  "name": "agy-history",
+  "displayName": "AGY History Manager",
+  "version": "1.0.0",
+  "author": {
+    "name": "qingpingwan",
+    "url": "https://github.com/qingpingwan"
+  },
+  "homepage": "https://github.com/qingpingwan/agy-history",
+  "repository": "https://github.com/qingpingwan/agy-history",
+  "description": "Visual Antigravity conversation history manager: browse conversations by project (including archived), archive/unarchive/delete sessions, and export or copy full transcripts with customizable settings for other AI agents.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the AGY History Manager UI to browse and manage conversations across projects",
+    "List all archived conversations and help me clean up old ones",
+    "Export a conversation transcript with custom context prefix for another AI agent"
+  ]
+}
