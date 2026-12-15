@@ -21573,6 +21573,17 @@ import path from "node:path";
 var GEMINI_DIR = path.join(os.homedir(), ".gemini");
 var PROJECTS_DIR = path.join(GEMINI_DIR, "config", "projects");
 var BRAIN_DIR = path.join(GEMINI_DIR, "antigravity", "brain");
+var DAEMON_DIR = path.join(GEMINI_DIR, "antigravity", "daemon");
+function isPidAlive(pid) {
+  if (!pid || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    const code = err?.code;
+    return code === "EPERM";
+  }
+}
 function decodeFolderUri(uri) {
   if (!uri) return void 0;
   try {
@@ -21629,38 +21640,123 @@ function getTranscriptFileInfo(conversationId) {
   return { exists: false, sourceFile: "none", sizeBytes: 0 };
 }
 var AntigravityClient = class {
-  get lsAddress() {
-    return process.env.ANTIGRAVITY_LS_ADDRESS?.trim() || void 0;
-  }
-  get csrfToken() {
-    return process.env.ANTIGRAVITY_CSRF_TOKEN?.trim() || void 0;
-  }
+  cachedEndpoint = null;
   get currentConversationId() {
     return process.env.ANTIGRAVITY_CONVERSATION_ID?.trim() || void 0;
   }
   get currentProjectId() {
     return process.env.ANTIGRAVITY_PROJECT_ID?.trim() || void 0;
   }
-  get isApiConfigured() {
-    return Boolean(this.lsAddress && this.csrfToken);
+  async probeEndpoint(lsAddress, csrfToken) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    try {
+      const res = await fetch(`http://${lsAddress}/product.v1.ConversationService/ListConversations`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Connect-Protocol-Version": "1",
+          "x-antigravity-csrf-token": csrfToken
+        },
+        body: JSON.stringify({ pageSize: 1, includeArchived: false }),
+        signal: controller.signal
+      });
+      return res.ok;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
   }
-  async rpc(method, body) {
-    if (!this.lsAddress || !this.csrfToken) {
+  discoverDaemonCandidates() {
+    if (!fs.existsSync(DAEMON_DIR)) return [];
+    try {
+      const files = fs.readdirSync(DAEMON_DIR).filter((f) => /^hub_\d+\.json$/i.test(f)).map((f) => {
+        const full = path.join(DAEMON_DIR, f);
+        const stat = fs.statSync(full);
+        return { full, mtimeMs: stat.mtimeMs };
+      }).sort((a, b) => b.mtimeMs - a.mtimeMs);
+      const alive = [];
+      const fallback = [];
+      for (const f of files) {
+        try {
+          const data = JSON.parse(fs.readFileSync(f.full, "utf-8"));
+          if (!data.httpPort || !data.csrfToken) continue;
+          const ep = {
+            lsAddress: `127.0.0.1:${data.httpPort}`,
+            csrfToken: data.csrfToken,
+            source: "daemon",
+            pid: data.pid
+          };
+          if (isPidAlive(data.pid)) {
+            alive.push(ep);
+          } else {
+            fallback.push(ep);
+          }
+        } catch {
+        }
+      }
+      return [...alive, ...fallback.slice(0, 3)];
+    } catch {
+      return [];
+    }
+  }
+  async resolveEndpoint(forceRefresh = false) {
+    if (!forceRefresh && this.cachedEndpoint) {
+      if (this.cachedEndpoint.source === "env" || isPidAlive(this.cachedEndpoint.pid)) {
+        return this.cachedEndpoint;
+      }
+      this.cachedEndpoint = null;
+    }
+    const envAddr = process.env.ANTIGRAVITY_LS_ADDRESS?.trim();
+    const envCsrf = process.env.ANTIGRAVITY_CSRF_TOKEN?.trim();
+    if (envAddr && envCsrf) {
+      if (await this.probeEndpoint(envAddr, envCsrf)) {
+        this.cachedEndpoint = { lsAddress: envAddr, csrfToken: envCsrf, source: "env" };
+        return this.cachedEndpoint;
+      }
+    }
+    const candidates = this.discoverDaemonCandidates();
+    for (const candidate of candidates) {
+      if (await this.probeEndpoint(candidate.lsAddress, candidate.csrfToken)) {
+        this.cachedEndpoint = candidate;
+        return candidate;
+      }
+    }
+    this.cachedEndpoint = null;
+    return null;
+  }
+  async rpc(method, body, retry = true) {
+    const endpoint = await this.resolveEndpoint(!retry);
+    if (!endpoint) {
       throw new Error(
-        "Antigravity ConversationService \u73AF\u5883\u53D8\u91CF\u672A\u5C31\u7EEA (ANTIGRAVITY_LS_ADDRESS / ANTIGRAVITY_CSRF_TOKEN)\u3002"
+        "\u65E0\u6CD5\u8FDE\u63A5\u5230\u8FD0\u884C\u4E2D\u7684 Antigravity Language Server\uFF08\u5DF2\u68C0\u67E5\u73AF\u5883\u53D8\u91CF\u53CA ~/.gemini/antigravity/daemon/hub_*.json\uFF09\u3002"
       );
     }
-    const url = `http://${this.lsAddress}/product.v1.ConversationService/${method}`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Connect-Protocol-Version": "1",
-        "x-antigravity-csrf-token": this.csrfToken
-      },
-      body: JSON.stringify(body)
-    });
+    const url = `http://${endpoint.lsAddress}/product.v1.ConversationService/${method}`;
+    let res;
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Connect-Protocol-Version": "1",
+          "x-antigravity-csrf-token": endpoint.csrfToken
+        },
+        body: JSON.stringify(body)
+      });
+    } catch (err) {
+      if (retry) {
+        this.cachedEndpoint = null;
+        return this.rpc(method, body, false);
+      }
+      throw err;
+    }
     if (!res.ok) {
+      if (retry && (res.status === 401 || res.status === 403)) {
+        this.cachedEndpoint = null;
+        return this.rpc(method, body, false);
+      }
       const text = await res.text().catch(() => "");
       throw new Error(`ConversationService/${method} failed (${res.status}): ${text || res.statusText}`);
     }
@@ -21672,7 +21768,8 @@ var AntigravityClient = class {
     let rawList = [];
     let apiConnected = false;
     let apiError;
-    if (this.isApiConfigured) {
+    const endpoint = await this.resolveEndpoint();
+    if (endpoint) {
       try {
         let pageToken;
         let safety = 0;
@@ -21697,7 +21794,7 @@ var AntigravityClient = class {
         apiError = err instanceof Error ? err.message : String(err);
       }
     } else {
-      apiError = "\u672A\u68C0\u6D4B\u5230 ANTIGRAVITY_LS_ADDRESS / ANTIGRAVITY_CSRF_TOKEN\uFF0C\u5DF2\u964D\u7EA7\u4E3A\u672C\u5730\u53EA\u8BFB\u626B\u63CF\u6A21\u5F0F\u3002";
+      apiError = "\u672A\u53D1\u73B0\u8FD0\u884C\u4E2D\u7684 Antigravity Language Server\uFF0C\u5DF2\u964D\u7EA7\u4E3A\u672C\u5730\u53EA\u8BFB\u626B\u63CF\u6A21\u5F0F\u3002";
     }
     if (!apiConnected && fs.existsSync(BRAIN_DIR)) {
       try {
@@ -21795,7 +21892,8 @@ var AntigravityClient = class {
     return { apiConnected, apiError, projects, conversations };
   }
   async getConversation(conversationId) {
-    if (this.isApiConfigured) {
+    const endpoint = await this.resolveEndpoint();
+    if (endpoint) {
       try {
         const c = await this.rpc("GetConversation", { conversationId });
         const projectMap = loadProjectsMap();
