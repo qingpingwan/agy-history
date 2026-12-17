@@ -100,6 +100,8 @@ const exportSettingsPatchSchema = {
   includeMetadata: z.boolean().optional(),
   includeTimestamps: z.boolean().optional(),
   prefixPrompt: z.string().optional(),
+  prefixPromptSlots: z.tuple([z.string(), z.string(), z.string()]).optional(),
+  activePrefixSlot: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
   filenamePattern: z.enum(['date-title', 'title-id', 'id']).optional(),
 };
 

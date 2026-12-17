@@ -22060,6 +22060,8 @@ function getDefaultSettings(dataDir2) {
     includeMetadata: true,
     includeTimestamps: false,
     prefixPrompt: DEFAULT_PREFIX_PROMPT,
+    prefixPromptSlots: [DEFAULT_PREFIX_PROMPT, "", ""],
+    activePrefixSlot: 0,
     filenamePattern: "date-title"
   };
 }
@@ -22070,6 +22072,20 @@ function expandHomePath(inputPath) {
     return path2.join(os2.homedir(), inputPath.slice(2));
   }
   return inputPath;
+}
+function normalizeSlots(rawSlots, fallbackFirst) {
+  if (Array.isArray(rawSlots)) {
+    return [
+      typeof rawSlots[0] === "string" ? rawSlots[0] : fallbackFirst,
+      typeof rawSlots[1] === "string" ? rawSlots[1] : "",
+      typeof rawSlots[2] === "string" ? rawSlots[2] : ""
+    ];
+  }
+  return [fallbackFirst, "", ""];
+}
+function normalizeActiveSlot(raw) {
+  if (raw === 1 || raw === 2) return raw;
+  return 0;
 }
 var SettingsStore = class {
   constructor(dataDir2) {
@@ -22089,11 +22105,18 @@ var SettingsStore = class {
       const parsed = JSON.parse(raw);
       const outputMode = parsed.outputMode === "file" ? "file" : "text";
       const fileModePrefixPlacement = parsed.fileModePrefixPlacement === "file_only" || parsed.fileModePrefixPlacement === "clipboard_only" || parsed.fileModePrefixPlacement === "both" ? parsed.fileModePrefixPlacement : this.defaults.fileModePrefixPlacement;
+      const fallbackFirst = typeof parsed.prefixPrompt === "string" ? parsed.prefixPrompt : this.defaults.prefixPrompt;
+      const prefixPromptSlots = normalizeSlots(parsed.prefixPromptSlots, fallbackFirst);
+      const activePrefixSlot = normalizeActiveSlot(parsed.activePrefixSlot);
+      const prefixPrompt = prefixPromptSlots[activePrefixSlot];
       return {
         ...this.defaults,
         ...parsed,
         outputMode,
         fileModePrefixPlacement,
+        prefixPromptSlots,
+        activePrefixSlot,
+        prefixPrompt,
         saveDirectory: parsed.saveDirectory?.trim() || this.defaults.saveDirectory
       };
     } catch {
@@ -22115,6 +22138,17 @@ var SettingsStore = class {
     if (next.fileModePrefixPlacement !== "file_only" && next.fileModePrefixPlacement !== "clipboard_only" && next.fileModePrefixPlacement !== "both") {
       next.fileModePrefixPlacement = this.defaults.fileModePrefixPlacement;
     }
+    const slots = normalizeSlots(
+      patch.prefixPromptSlots ?? current.prefixPromptSlots,
+      current.prefixPrompt
+    );
+    const activeSlot = normalizeActiveSlot(patch.activePrefixSlot ?? current.activePrefixSlot);
+    if (typeof patch.prefixPrompt === "string" && !patch.prefixPromptSlots) {
+      slots[activeSlot] = patch.prefixPrompt;
+    }
+    next.prefixPromptSlots = slots;
+    next.activePrefixSlot = activeSlot;
+    next.prefixPrompt = slots[activeSlot];
     fs2.mkdirSync(this.dataDir, { recursive: true });
     fs2.writeFileSync(this.filePath, JSON.stringify(next, null, 2), "utf-8");
     return next;
@@ -22482,6 +22516,8 @@ var exportSettingsPatchSchema = {
   includeMetadata: external_exports.boolean().optional(),
   includeTimestamps: external_exports.boolean().optional(),
   prefixPrompt: external_exports.string().optional(),
+  prefixPromptSlots: external_exports.tuple([external_exports.string(), external_exports.string(), external_exports.string()]).optional(),
+  activePrefixSlot: external_exports.union([external_exports.literal(0), external_exports.literal(1), external_exports.literal(2)]).optional(),
   filenamePattern: external_exports.enum(["date-title", "title-id", "id"]).optional()
 };
 server.registerTool(

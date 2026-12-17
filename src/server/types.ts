@@ -15,6 +15,8 @@ export interface ExportSettings {
   includeMetadata: boolean;
   includeTimestamps: boolean;
   prefixPrompt: string;
+  prefixPromptSlots: [string, string, string];
+  activePrefixSlot: 0 | 1 | 2;
   filenamePattern: FilenamePattern;
 }
 

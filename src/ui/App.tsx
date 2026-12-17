@@ -59,27 +59,7 @@ interface PreviewData {
   stats: TranscriptStats;
 }
 
-const PREFIX_PRESETS: Array<{ label: string; value: string }> = [
-  {
-    label: '中文参考上下文（默认）',
-    value:
-      '以下是另一个 AI 编码代理会话的完整对话历史，请将其作为参考上下文来理解此前的背景、决策与已完成的工作，并在此基础上继续协助我：',
-  },
-  {
-    label: '中文交接继续开发',
-    value:
-      '以下是我与另一个 AI 编程助手的完整会话记录。请先阅读并吸收其中的架构设计、已修改文件与未完成事项，随后接手继续推进：',
-  },
-  {
-    label: 'English Reference Context',
-    value:
-      'Below is the complete conversation history from another AI coding agent session. Please use it as reference context to understand prior background, decisions, and completed work before assisting me:',
-  },
-  {
-    label: '清空（无前缀）',
-    value: '',
-  },
-];
+const PREFIX_SLOT_LABELS = ['待选 1', '待选 2', '待选 3'] as const;
 
 function formatRelativeTime(iso?: string): string {
   if (!iso) return '-';
@@ -591,6 +571,40 @@ export function App() {
         setSettingsDirty(true);
       }
       return next;
+    });
+  };
+
+  const handleSelectPrefixSlot = (slotIdx: 0 | 1 | 2) => {
+    setSettings((prev) => {
+      if (!prev) return prev;
+      const slots: [string, string, string] = prev.prefixPromptSlots
+        ? [...prev.prefixPromptSlots] as [string, string, string]
+        : [prev.prefixPrompt || '', '', ''];
+      setSettingsDirty(true);
+      return {
+        ...prev,
+        prefixPromptSlots: slots,
+        activePrefixSlot: slotIdx,
+        prefixPrompt: slots[slotIdx] ?? '',
+      };
+    });
+  };
+
+  const handleEditActivePrefixPrompt = (value: string) => {
+    setSettings((prev) => {
+      if (!prev) return prev;
+      const idx = prev.activePrefixSlot ?? 0;
+      const slots: [string, string, string] = prev.prefixPromptSlots
+        ? [...prev.prefixPromptSlots] as [string, string, string]
+        : [prev.prefixPrompt || '', '', ''];
+      slots[idx] = value;
+      setSettingsDirty(true);
+      return {
+        ...prev,
+        prefixPromptSlots: slots,
+        activePrefixSlot: idx,
+        prefixPrompt: value,
+      };
     });
   };
 
@@ -1356,26 +1370,32 @@ export function App() {
                   <MessageSquarePlus size={15} /> 默认前置引导文本（Prefix Prompt）
                 </h3>
                 <div className="form-hint" style={{ marginBottom: 8 }}>
-                  自动添加到导出的对话历史最前面，用于向其他 AI Agent 说明这段上下文的用途。
+                  支持 3 个可自定义保存的待选槽位。点击切换待选槽位，在下方编辑内容后点击「保存设置」即可持久化保存。
                 </div>
 
                 <div className="preset-chips">
-                  {PREFIX_PRESETS.map((preset) => (
-                    <button
-                      key={preset.label}
-                      className="btn btn-sm"
-                      onClick={() => updateSettingsField('prefixPrompt', preset.value)}
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
+                  {PREFIX_SLOT_LABELS.map((label, idx) => {
+                    const slotIdx = idx as 0 | 1 | 2;
+                    const isSelected = (settings.activePrefixSlot ?? 0) === slotIdx;
+                    const slotVal = settings.prefixPromptSlots?.[slotIdx] ?? (slotIdx === 0 ? settings.prefixPrompt : '');
+                    return (
+                      <button
+                        key={label}
+                        className={`btn btn-sm ${isSelected ? 'btn-primary' : ''}`}
+                        onClick={() => handleSelectPrefixSlot(slotIdx)}
+                      >
+                        {label}
+                        {!slotVal.trim() ? ' (空)' : ''}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <textarea
                   className="form-textarea"
                   value={settings.prefixPrompt}
-                  onChange={(e) => updateSettingsField('prefixPrompt', e.target.value)}
-                  placeholder="输入要添加到对话历史最前面的提示语..."
+                  onChange={(e) => handleEditActivePrefixPrompt(e.target.value)}
+                  placeholder={`编辑「${PREFIX_SLOT_LABELS[settings.activePrefixSlot ?? 0]}」的前置引导文本（留空则不添加前缀）...`}
                 />
               </div>
 
