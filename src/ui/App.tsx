@@ -631,31 +631,51 @@ export function App() {
       <header className="topbar">
         <div className="topbar-left">
           <div className="brand-icon">
-            <History size={15} />
+            <History size={14} />
           </div>
-          <span className="brand-title">AGY History Manager</span>
-          <span className="status-pill" title={apiError || '已连接 Antigravity ConversationService'}>
-            <span className={`status-dot ${apiConnected ? 'ok' : 'warn'}`} />
-            {apiConnected ? `已连接 · ${conversations.length} 会话` : '离线只读模式'}
-          </span>
+          <span className="brand-title">{isCompact ? 'History Manager' : 'AGY History Manager'}</span>
+          {isCompact ? (
+            <span
+              className={`status-dot ${apiConnected ? 'ok' : 'warn'}`}
+              title={
+                apiConnected
+                  ? `已连接 ConversationService · ${conversations.length} 条会话`
+                  : apiError || '离线只读模式'
+              }
+            />
+          ) : (
+            <span className="status-pill" title={apiError || '已连接 Antigravity ConversationService'}>
+              <span className={`status-dot ${apiConnected ? 'ok' : 'warn'}`} />
+              {apiConnected ? `已连接 · ${conversations.length} 会话` : '离线只读模式'}
+            </span>
+          )}
         </div>
 
         <div className="topbar-actions">
           <div className="tab-group">
             <button
-              className={`tab-btn ${activeTab === 'manager' ? 'active' : ''}`}
+              className={`tab-btn ${isCompact ? 'icon-only' : ''} ${activeTab === 'manager' ? 'active' : ''}`}
               onClick={() => setActiveTab('manager')}
+              title="会话管理"
+              aria-label="会话管理"
             >
-              <FolderKanban size={13} />
-              会话管理
+              <FolderKanban size={14} />
+              {!isCompact && <span>会话管理</span>}
             </button>
             <button
-              className={`tab-btn ${activeTab === 'settings' ? 'active' : ''}`}
+              className={`tab-btn ${isCompact ? 'icon-only' : ''} ${activeTab === 'settings' ? 'active' : ''}`}
               onClick={() => setActiveTab('settings')}
+              title="复制与导出设置"
+              aria-label="复制与导出设置"
             >
-              <Settings size={13} />
-              复制与导出设置
-              {settingsDirty && <span style={{ color: '#f59e0b' }}>●</span>}
+              <Settings size={14} />
+              {!isCompact && <span>复制与导出设置</span>}
+              {settingsDirty &&
+                (isCompact ? (
+                  <span className="tab-dirty-dot" />
+                ) : (
+                  <span style={{ color: '#f59e0b' }}>●</span>
+                ))}
             </button>
           </div>
           <button className="btn btn-icon" onClick={loadDashboard} disabled={loading} title="刷新会话列表">
@@ -701,9 +721,13 @@ export function App() {
                   <Zap size={13} />
                   {quickExporting
                     ? '导出中...'
-                    : settings?.outputMode === 'file'
-                      ? '一键导出当前对话'
-                      : '一键复制当前对话'}
+                    : isCompact
+                      ? settings?.outputMode === 'file'
+                        ? '一键导出'
+                        : '一键复制'
+                      : settings?.outputMode === 'file'
+                        ? '一键导出当前对话'
+                        : '一键复制当前对话'}
                 </>
               )}
             </button>
@@ -761,19 +785,27 @@ export function App() {
           <section className="list-pane">
             <div className="list-toolbar">
               {isCompact && (
-                <select
-                  className="compact-project-select"
-                  value={selectedProjectId}
-                  onChange={(e) => setSelectedProjectId(e.target.value)}
-                >
-                  <option value="all">全部项目 ({conversations.length})</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.totalCount}
-                      {p.archivedCount > 0 ? ` · 含${p.archivedCount}归档` : ''})
-                    </option>
-                  ))}
-                </select>
+                <div className="compact-project-row">
+                  <select
+                    className="compact-project-select"
+                    value={selectedProjectId}
+                    onChange={(e) => setSelectedProjectId(e.target.value)}
+                  >
+                    <option value="all">全部项目 ({conversations.length})</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.totalCount}
+                        {p.archivedCount > 0 ? ` · 含${p.archivedCount}归档` : ''})
+                      </option>
+                    ))}
+                  </select>
+                  <button className="btn btn-sm" onClick={toggleCheckAllVisible} title="全选 / 取消全选当前列表">
+                    {filteredConversations.length > 0 &&
+                    filteredConversations.every((c) => checkedIds.has(c.id))
+                      ? '取消全选'
+                      : '全选'}
+                  </button>
+                </div>
               )}
               <div className="search-box">
                 <Search size={13} />
@@ -806,12 +838,14 @@ export function App() {
                 </button>
               </div>
 
-              <button className="btn btn-sm" onClick={toggleCheckAllVisible} title="全选 / 取消全选当前列表">
-                {filteredConversations.length > 0 &&
-                filteredConversations.every((c) => checkedIds.has(c.id))
-                  ? '取消全选'
-                  : '全选'}
-              </button>
+              {!isCompact && (
+                <button className="btn btn-sm" onClick={toggleCheckAllVisible} title="全选 / 取消全选当前列表">
+                  {filteredConversations.length > 0 &&
+                  filteredConversations.every((c) => checkedIds.has(c.id))
+                    ? '取消全选'
+                    : '全选'}
+                </button>
+              )}
             </div>
 
             {checkedIds.size > 0 && (
@@ -913,11 +947,13 @@ export function App() {
                         <div className="conv-meta-row">
                           <div className="conv-meta-left">
                             {selectedProjectId === 'all' && (
-                              <span className="badge badge-project">{conv.projectName}</span>
+                              <span className="badge badge-project" title={conv.projectName}>
+                                {conv.projectName}
+                              </span>
                             )}
-                            <span>{formatRelativeTime(conv.updateTime)}</span>
-                            <span>
-                              {conv.hasTranscript ? formatBytes(conv.transcriptSizeBytes) : '无本地日志'}
+                            <span className="conv-meta-item">{formatRelativeTime(conv.updateTime)}</span>
+                            <span className="conv-meta-item">
+                              {conv.hasTranscript ? formatBytes(conv.transcriptSizeBytes) : '无日志'}
                             </span>
                           </div>
 
