@@ -50,12 +50,6 @@ function formatToolArgs(args: unknown): string {
   }
 }
 
-function truncateText(text: string, maxChars: number): string {
-  if (maxChars <= 0 || text.length <= maxChars) return text;
-  const omitted = text.length - maxChars;
-  return `${text.slice(0, maxChars)}\n... [已截断 ${omitted} 字符]`;
-}
-
 function estimateTokens(text: string): number {
   if (!text) return 0;
   let cjk = 0;
@@ -153,7 +147,7 @@ export function formatConversationTranscript(
     } else if (step.type === 'GENERIC' && step.content) {
       const toolName = pendingToolNames.shift() || 'tool';
       if (!settings.includeToolCalls || !settings.includeToolResults) continue;
-      const body = truncateText(step.content.trim(), settings.maxToolResultChars);
+      const body = step.content.trim();
       turns.push({
         role: 'tool_result',
         timestamp: step.created_at,
@@ -163,10 +157,16 @@ export function formatConversationTranscript(
     }
   }
 
+  const includePrefixInContent =
+    settings.outputMode === 'text' ||
+    settings.fileModePrefixPlacement === 'file_only' ||
+    settings.fileModePrefixPlacement === 'both';
+  const effectivePrefix = includePrefixInContent ? settings.prefixPrompt.trim() : '';
+
   let output = '';
   if (settings.fileFormat === 'json') {
     const jsonObj = {
-      prefixPrompt: settings.prefixPrompt || undefined,
+      prefixPrompt: effectivePrefix || undefined,
       metadata: settings.includeMetadata
         ? {
             conversationId: conv.id,
@@ -192,8 +192,8 @@ export function formatConversationTranscript(
     output = JSON.stringify(jsonObj, null, 2);
   } else if (settings.fileFormat === 'txt') {
     const parts: string[] = [];
-    if (settings.prefixPrompt.trim()) {
-      parts.push(settings.prefixPrompt.trim());
+    if (effectivePrefix) {
+      parts.push(effectivePrefix);
       parts.push('============================================================');
     }
     if (settings.includeMetadata) {
@@ -238,8 +238,8 @@ export function formatConversationTranscript(
   } else {
     // Markdown format (default)
     const parts: string[] = [];
-    if (settings.prefixPrompt.trim()) {
-      parts.push(settings.prefixPrompt.trim());
+    if (effectivePrefix) {
+      parts.push(effectivePrefix);
       parts.push('---');
     }
     if (settings.includeMetadata) {

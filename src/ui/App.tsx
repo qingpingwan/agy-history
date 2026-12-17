@@ -31,6 +31,7 @@ import type {
   ConversationItem,
   ExportSettings,
   FileFormat,
+  FileModePrefixPlacement,
   FilenamePattern,
   OutputMode,
   ProjectInfo,
@@ -246,12 +247,12 @@ export function App() {
     connected,
     settings?.outputMode,
     settings?.fileFormat,
+    settings?.fileModePrefixPlacement,
     settings?.includeToolCalls,
     settings?.includeToolResults,
     settings?.includeThinking,
     settings?.includeMetadata,
     settings?.includeTimestamps,
-    settings?.maxToolResultChars,
     settings?.prefixPrompt,
     loadPreview,
   ]);
@@ -400,6 +401,7 @@ export function App() {
       const res = await callTool<{
         ok: boolean;
         outputMode: OutputMode;
+        fileModePrefixPlacement?: FileModePrefixPlacement;
         savedFilePath: string | null;
         copiedToClipboard: boolean;
         clipboardError: string | null;
@@ -422,9 +424,15 @@ export function App() {
       const msgs: string[] = [];
       if (res.savedFilePath) msgs.push(`已保存文件: ${res.savedFilePath}`);
       if (copied) {
-        msgs.push(
-          res.outputMode === 'file' ? '已将引导语与文件路径复制到剪贴板' : '已复制完整对话历史到剪贴板',
-        );
+        if (res.outputMode === 'file') {
+          msgs.push(
+            res.fileModePrefixPlacement === 'file_only'
+              ? '已将文件路径复制到剪贴板'
+              : '已将引导语与文件路径复制到剪贴板',
+          );
+        } else {
+          msgs.push('已复制完整对话历史到剪贴板');
+        }
       } else if (res.clipboardError) {
         msgs.push(`剪贴板失败: ${res.clipboardError}`);
       }
@@ -881,7 +889,6 @@ export function App() {
                     >
                       <option value="text">模式: 复制文本</option>
                       <option value="file">模式: 保存文件</option>
-                      <option value="both">模式: 文本+文件</option>
                     </select>
 
                     <label className="checkbox-label">
@@ -955,10 +962,6 @@ export function App() {
                       <>
                         <Download size={13} /> 保存对话文件
                       </>
-                    ) : settings?.outputMode === 'both' ? (
-                      <>
-                        <Copy size={13} /> 复制并保存文件
-                      </>
                     ) : (
                       <>
                         <Copy size={13} /> 一键复制历史
@@ -992,7 +995,6 @@ export function App() {
                     >
                       <option value="text">直接复制完整文本到剪贴板</option>
                       <option value="file">保存为对话文件到指定目录</option>
-                      <option value="both">同时复制文本并保存为文件</option>
                     </select>
                   </div>
 
@@ -1048,9 +1050,30 @@ export function App() {
                           updateSettingsField('copyFilePathWhenFileMode', e.target.checked)
                         }
                       />
-                      仅保存文件模式时，自动复制「引导语 + 文件路径」到剪贴板
+                      保存为文件时，自动复制文件路径到剪贴板
                     </label>
                   </div>
+                </div>
+
+                <div className="form-field">
+                  <label className="form-label">文件模式下，默认前置引导文本的添加位置</label>
+                  <select
+                    className="form-select"
+                    value={settings.fileModePrefixPlacement}
+                    onChange={(e) =>
+                      updateSettingsField(
+                        'fileModePrefixPlacement',
+                        e.target.value as FileModePrefixPlacement,
+                      )
+                    }
+                  >
+                    <option value="file_only">仅加到导出的文件里面（剪贴板仅复制文件路径）</option>
+                    <option value="clipboard_only">仅加到复制的剪贴板里面（默认前置引导文本 + 文件路径）</option>
+                    <option value="both">文件和剪贴板都加上</option>
+                  </select>
+                  <span className="form-hint">
+                    仅在「保存为对话文件」模式下生效；直接复制文本模式始终将前置引导文本加到文本开头。
+                  </span>
                 </div>
               </div>
 
@@ -1074,32 +1097,13 @@ export function App() {
                 <div className="toggle-row">
                   <div>
                     <div style={{ fontWeight: 500 }}>包含工具返回结果（Tool Results）</div>
-                    <div className="form-hint">附带工具执行输出内容（需开启「包含工具调用」）</div>
+                    <div className="form-hint">附带完整工具执行输出内容（需开启「包含工具调用」）</div>
                   </div>
                   <input
                     type="checkbox"
                     disabled={!settings.includeToolCalls}
                     checked={settings.includeToolResults}
                     onChange={(e) => updateSettingsField('includeToolResults', e.target.checked)}
-                  />
-                </div>
-
-                <div className="toggle-row">
-                  <div>
-                    <div style={{ fontWeight: 500 }}>单条工具输出最大字符数</div>
-                    <div className="form-hint">防止超大文件内容撑爆目标 Agent 上下文（填 0 表示不截断）</div>
-                  </div>
-                  <input
-                    type="number"
-                    min={0}
-                    step={500}
-                    className="form-input"
-                    style={{ width: 120 }}
-                    disabled={!settings.includeToolCalls || !settings.includeToolResults}
-                    value={settings.maxToolResultChars}
-                    onChange={(e) =>
-                      updateSettingsField('maxToolResultChars', Math.max(0, Number(e.target.value) || 0))
-                    }
                   />
                 </div>
 

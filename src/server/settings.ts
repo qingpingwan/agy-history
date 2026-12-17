@@ -12,12 +12,12 @@ export function getDefaultSettings(dataDir: string): ExportSettings {
     saveDirectory: path.join(dataDir, 'exports'),
     fileFormat: 'markdown',
     copyFilePathWhenFileMode: true,
+    fileModePrefixPlacement: 'both',
     includeToolCalls: true,
     includeToolResults: true,
     includeThinking: false,
     includeMetadata: true,
     includeTimestamps: false,
-    maxToolResultChars: 1500,
     prefixPrompt: DEFAULT_PREFIX_PROMPT,
     filenamePattern: 'date-title',
   };
@@ -48,10 +48,19 @@ export class SettingsStore {
         return { ...this.defaults };
       }
       const raw = fs.readFileSync(this.filePath, 'utf-8');
-      const parsed = JSON.parse(raw) as Partial<ExportSettings>;
+      const parsed = JSON.parse(raw) as Partial<ExportSettings> & { outputMode?: string };
+      const outputMode = parsed.outputMode === 'file' ? 'file' : 'text';
+      const fileModePrefixPlacement =
+        parsed.fileModePrefixPlacement === 'file_only' ||
+        parsed.fileModePrefixPlacement === 'clipboard_only' ||
+        parsed.fileModePrefixPlacement === 'both'
+          ? parsed.fileModePrefixPlacement
+          : this.defaults.fileModePrefixPlacement;
       return {
         ...this.defaults,
         ...parsed,
+        outputMode,
+        fileModePrefixPlacement,
         saveDirectory: parsed.saveDirectory?.trim() || this.defaults.saveDirectory,
       };
     } catch {
@@ -68,8 +77,15 @@ export class SettingsStore {
     if (!next.saveDirectory || !next.saveDirectory.trim()) {
       next.saveDirectory = this.defaults.saveDirectory;
     }
-    if (typeof next.maxToolResultChars !== 'number' || Number.isNaN(next.maxToolResultChars) || next.maxToolResultChars < 0) {
-      next.maxToolResultChars = this.defaults.maxToolResultChars;
+    if (next.outputMode !== 'text' && next.outputMode !== 'file') {
+      next.outputMode = 'text';
+    }
+    if (
+      next.fileModePrefixPlacement !== 'file_only' &&
+      next.fileModePrefixPlacement !== 'clipboard_only' &&
+      next.fileModePrefixPlacement !== 'both'
+    ) {
+      next.fileModePrefixPlacement = this.defaults.fileModePrefixPlacement;
     }
     fs.mkdirSync(this.dataDir, { recursive: true });
     fs.writeFileSync(this.filePath, JSON.stringify(next, null, 2), 'utf-8');

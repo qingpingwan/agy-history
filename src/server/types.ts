@@ -1,18 +1,19 @@
-export type OutputMode = 'text' | 'file' | 'both';
+export type OutputMode = 'text' | 'file';
 export type FileFormat = 'markdown' | 'txt' | 'json';
 export type FilenamePattern = 'date-title' | 'title-id' | 'id';
+export type FileModePrefixPlacement = 'file_only' | 'clipboard_only' | 'both';
 
 export interface ExportSettings {
   outputMode: OutputMode;
   saveDirectory: string;
   fileFormat: FileFormat;
   copyFilePathWhenFileMode: boolean;
+  fileModePrefixPlacement: FileModePrefixPlacement;
   includeToolCalls: boolean;
   includeToolResults: boolean;
   includeThinking: boolean;
   includeMetadata: boolean;
   includeTimestamps: boolean;
-  maxToolResultChars: number;
   prefixPrompt: string;
   filenamePattern: FilenamePattern;
 }

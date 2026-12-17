@@ -22019,12 +22019,12 @@ function getDefaultSettings(dataDir2) {
     saveDirectory: path2.join(dataDir2, "exports"),
     fileFormat: "markdown",
     copyFilePathWhenFileMode: true,
+    fileModePrefixPlacement: "both",
     includeToolCalls: true,
     includeToolResults: true,
     includeThinking: false,
     includeMetadata: true,
     includeTimestamps: false,
-    maxToolResultChars: 1500,
     prefixPrompt: DEFAULT_PREFIX_PROMPT,
     filenamePattern: "date-title"
   };
@@ -22053,9 +22053,13 @@ var SettingsStore = class {
       }
       const raw = fs2.readFileSync(this.filePath, "utf-8");
       const parsed = JSON.parse(raw);
+      const outputMode = parsed.outputMode === "file" ? "file" : "text";
+      const fileModePrefixPlacement = parsed.fileModePrefixPlacement === "file_only" || parsed.fileModePrefixPlacement === "clipboard_only" || parsed.fileModePrefixPlacement === "both" ? parsed.fileModePrefixPlacement : this.defaults.fileModePrefixPlacement;
       return {
         ...this.defaults,
         ...parsed,
+        outputMode,
+        fileModePrefixPlacement,
         saveDirectory: parsed.saveDirectory?.trim() || this.defaults.saveDirectory
       };
     } catch {
@@ -22071,8 +22075,11 @@ var SettingsStore = class {
     if (!next.saveDirectory || !next.saveDirectory.trim()) {
       next.saveDirectory = this.defaults.saveDirectory;
     }
-    if (typeof next.maxToolResultChars !== "number" || Number.isNaN(next.maxToolResultChars) || next.maxToolResultChars < 0) {
-      next.maxToolResultChars = this.defaults.maxToolResultChars;
+    if (next.outputMode !== "text" && next.outputMode !== "file") {
+      next.outputMode = "text";
+    }
+    if (next.fileModePrefixPlacement !== "file_only" && next.fileModePrefixPlacement !== "clipboard_only" && next.fileModePrefixPlacement !== "both") {
+      next.fileModePrefixPlacement = this.defaults.fileModePrefixPlacement;
     }
     fs2.mkdirSync(this.dataDir, { recursive: true });
     fs2.writeFileSync(this.filePath, JSON.stringify(next, null, 2), "utf-8");
@@ -22103,12 +22110,6 @@ function formatToolArgs(args) {
   } catch {
     return String(args);
   }
-}
-function truncateText(text, maxChars) {
-  if (maxChars <= 0 || text.length <= maxChars) return text;
-  const omitted = text.length - maxChars;
-  return `${text.slice(0, maxChars)}
-... [\u5DF2\u622A\u65AD ${omitted} \u5B57\u7B26]`;
 }
 function estimateTokens(text) {
   if (!text) return 0;
@@ -22195,7 +22196,7 @@ function formatConversationTranscript(conv, settings) {
     } else if (step.type === "GENERIC" && step.content) {
       const toolName = pendingToolNames.shift() || "tool";
       if (!settings.includeToolCalls || !settings.includeToolResults) continue;
-      const body = truncateText(step.content.trim(), settings.maxToolResultChars);
+      const body = step.content.trim();
       turns.push({
         role: "tool_result",
         timestamp: step.created_at,
@@ -22204,10 +22205,12 @@ function formatConversationTranscript(conv, settings) {
       });
     }
   }
+  const includePrefixInContent = settings.outputMode === "text" || settings.fileModePrefixPlacement === "file_only" || settings.fileModePrefixPlacement === "both";
+  const effectivePrefix = includePrefixInContent ? settings.prefixPrompt.trim() : "";
   let output = "";
   if (settings.fileFormat === "json") {
     const jsonObj = {
-      prefixPrompt: settings.prefixPrompt || void 0,
+      prefixPrompt: effectivePrefix || void 0,
       metadata: settings.includeMetadata ? {
         conversationId: conv.id,
         title: conv.title,
@@ -22231,8 +22234,8 @@ function formatConversationTranscript(conv, settings) {
     output = JSON.stringify(jsonObj, null, 2);
   } else if (settings.fileFormat === "txt") {
     const parts = [];
-    if (settings.prefixPrompt.trim()) {
-      parts.push(settings.prefixPrompt.trim());
+    if (effectivePrefix) {
+      parts.push(effectivePrefix);
       parts.push("============================================================");
     }
     if (settings.includeMetadata) {
@@ -22277,8 +22280,8 @@ ${turn.text}`);
     output = parts.join("\n\n");
   } else {
     const parts = [];
-    if (settings.prefixPrompt.trim()) {
-      parts.push(settings.prefixPrompt.trim());
+    if (effectivePrefix) {
+      parts.push(effectivePrefix);
       parts.push("---");
     }
     if (settings.includeMetadata) {
@@ -22434,16 +22437,16 @@ server.registerResource(
   })
 );
 var exportSettingsPatchSchema = {
-  outputMode: external_exports.enum(["text", "file", "both"]).optional(),
+  outputMode: external_exports.enum(["text", "file"]).optional(),
   saveDirectory: external_exports.string().optional(),
   fileFormat: external_exports.enum(["markdown", "txt", "json"]).optional(),
   copyFilePathWhenFileMode: external_exports.boolean().optional(),
+  fileModePrefixPlacement: external_exports.enum(["file_only", "clipboard_only", "both"]).optional(),
   includeToolCalls: external_exports.boolean().optional(),
   includeToolResults: external_exports.boolean().optional(),
   includeThinking: external_exports.boolean().optional(),
   includeMetadata: external_exports.boolean().optional(),
   includeTimestamps: external_exports.boolean().optional(),
-  maxToolResultChars: external_exports.number().int().min(0).optional(),
   prefixPrompt: external_exports.string().optional(),
   filenamePattern: external_exports.enum(["date-title", "title-id", "id"]).optional()
 };
@@ -22637,18 +22640,19 @@ server.registerTool(
     let savedFilePath;
     let copiedToClipboard = false;
     let clipboardError;
-    if (effective.outputMode === "file" || effective.outputMode === "both") {
+    if (effective.outputMode === "file") {
       savedFilePath = saveTranscriptToFile(conv, formatted.content, effective);
-    }
-    if (effective.outputMode === "text" || effective.outputMode === "both") {
-      const clip = await copyTextToClipboard(formatted.content);
-      copiedToClipboard = clip.ok;
-      clipboardError = clip.error;
-    } else if (effective.outputMode === "file" && effective.copyFilePathWhenFileMode && savedFilePath) {
-      const refText = effective.prefixPrompt.trim() ? `${effective.prefixPrompt.trim()}
+      if (effective.copyFilePathWhenFileMode && savedFilePath) {
+        const includePrefixInClipboard = effective.fileModePrefixPlacement === "clipboard_only" || effective.fileModePrefixPlacement === "both";
+        const refText = includePrefixInClipboard && effective.prefixPrompt.trim() ? `${effective.prefixPrompt.trim()}
 
 \u5BF9\u8BDD\u5386\u53F2\u6587\u4EF6\u8DEF\u5F84: ${savedFilePath}` : savedFilePath;
-      const clip = await copyTextToClipboard(refText);
+        const clip = await copyTextToClipboard(refText);
+        copiedToClipboard = clip.ok;
+        clipboardError = clip.error;
+      }
+    } else {
+      const clip = await copyTextToClipboard(formatted.content);
       copiedToClipboard = clip.ok;
       clipboardError = clip.error;
     }
@@ -22823,18 +22827,19 @@ server.registerTool(
     let copiedToClipboard = false;
     let clipboardError;
     let clipboardPayload = formatted.content;
-    if (effective.outputMode === "file" || effective.outputMode === "both") {
+    if (effective.outputMode === "file") {
       savedFilePath = saveTranscriptToFile(conv, formatted.content, effective);
-    }
-    if (effective.outputMode === "text" || effective.outputMode === "both") {
-      const clip = await copyTextToClipboard(formatted.content);
-      copiedToClipboard = clip.ok;
-      clipboardError = clip.error;
-    } else if (effective.outputMode === "file" && effective.copyFilePathWhenFileMode && savedFilePath) {
-      clipboardPayload = effective.prefixPrompt.trim() ? `${effective.prefixPrompt.trim()}
+      if (effective.copyFilePathWhenFileMode && savedFilePath) {
+        const includePrefixInClipboard = effective.fileModePrefixPlacement === "clipboard_only" || effective.fileModePrefixPlacement === "both";
+        clipboardPayload = includePrefixInClipboard && effective.prefixPrompt.trim() ? `${effective.prefixPrompt.trim()}
 
 \u5BF9\u8BDD\u5386\u53F2\u6587\u4EF6\u8DEF\u5F84: ${savedFilePath}` : savedFilePath;
-      const clip = await copyTextToClipboard(clipboardPayload);
+        const clip = await copyTextToClipboard(clipboardPayload);
+        copiedToClipboard = clip.ok;
+        clipboardError = clip.error;
+      }
+    } else {
+      const clip = await copyTextToClipboard(formatted.content);
       copiedToClipboard = clip.ok;
       clipboardError = clip.error;
     }
@@ -22843,6 +22848,7 @@ server.registerTool(
       structuredContent: {
         ok: true,
         outputMode: effective.outputMode,
+        fileModePrefixPlacement: effective.fileModePrefixPlacement,
         savedFilePath: savedFilePath || null,
         copiedToClipboard,
         clipboardError: clipboardError || null,

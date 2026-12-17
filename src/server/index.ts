@@ -89,16 +89,16 @@ server.registerResource(
 );
 
 const exportSettingsPatchSchema = {
-  outputMode: z.enum(['text', 'file', 'both']).optional(),
+  outputMode: z.enum(['text', 'file']).optional(),
   saveDirectory: z.string().optional(),
   fileFormat: z.enum(['markdown', 'txt', 'json']).optional(),
   copyFilePathWhenFileMode: z.boolean().optional(),
+  fileModePrefixPlacement: z.enum(['file_only', 'clipboard_only', 'both']).optional(),
   includeToolCalls: z.boolean().optional(),
   includeToolResults: z.boolean().optional(),
   includeThinking: z.boolean().optional(),
   includeMetadata: z.boolean().optional(),
   includeTimestamps: z.boolean().optional(),
-  maxToolResultChars: z.number().int().min(0).optional(),
   prefixPrompt: z.string().optional(),
   filenamePattern: z.enum(['date-title', 'title-id', 'id']).optional(),
 };
@@ -307,18 +307,22 @@ server.registerTool(
     let copiedToClipboard = false;
     let clipboardError: string | undefined;
 
-    if (effective.outputMode === 'file' || effective.outputMode === 'both') {
+    if (effective.outputMode === 'file') {
       savedFilePath = saveTranscriptToFile(conv, formatted.content, effective);
-    }
-    if (effective.outputMode === 'text' || effective.outputMode === 'both') {
+      if (effective.copyFilePathWhenFileMode && savedFilePath) {
+        const includePrefixInClipboard =
+          effective.fileModePrefixPlacement === 'clipboard_only' ||
+          effective.fileModePrefixPlacement === 'both';
+        const refText =
+          includePrefixInClipboard && effective.prefixPrompt.trim()
+            ? `${effective.prefixPrompt.trim()}\n\n对话历史文件路径: ${savedFilePath}`
+            : savedFilePath;
+        const clip = await copyTextToClipboard(refText);
+        copiedToClipboard = clip.ok;
+        clipboardError = clip.error;
+      }
+    } else {
       const clip = await copyTextToClipboard(formatted.content);
-      copiedToClipboard = clip.ok;
-      clipboardError = clip.error;
-    } else if (effective.outputMode === 'file' && effective.copyFilePathWhenFileMode && savedFilePath) {
-      const refText = effective.prefixPrompt.trim()
-        ? `${effective.prefixPrompt.trim()}\n\n对话历史文件路径: ${savedFilePath}`
-        : savedFilePath;
-      const clip = await copyTextToClipboard(refText);
       copiedToClipboard = clip.ok;
       clipboardError = clip.error;
     }
@@ -508,19 +512,22 @@ server.registerTool(
     let clipboardError: string | undefined;
     let clipboardPayload = formatted.content;
 
-    if (effective.outputMode === 'file' || effective.outputMode === 'both') {
+    if (effective.outputMode === 'file') {
       savedFilePath = saveTranscriptToFile(conv, formatted.content, effective);
-    }
-
-    if (effective.outputMode === 'text' || effective.outputMode === 'both') {
+      if (effective.copyFilePathWhenFileMode && savedFilePath) {
+        const includePrefixInClipboard =
+          effective.fileModePrefixPlacement === 'clipboard_only' ||
+          effective.fileModePrefixPlacement === 'both';
+        clipboardPayload =
+          includePrefixInClipboard && effective.prefixPrompt.trim()
+            ? `${effective.prefixPrompt.trim()}\n\n对话历史文件路径: ${savedFilePath}`
+            : savedFilePath;
+        const clip = await copyTextToClipboard(clipboardPayload);
+        copiedToClipboard = clip.ok;
+        clipboardError = clip.error;
+      }
+    } else {
       const clip = await copyTextToClipboard(formatted.content);
-      copiedToClipboard = clip.ok;
-      clipboardError = clip.error;
-    } else if (effective.outputMode === 'file' && effective.copyFilePathWhenFileMode && savedFilePath) {
-      clipboardPayload = effective.prefixPrompt.trim()
-        ? `${effective.prefixPrompt.trim()}\n\n对话历史文件路径: ${savedFilePath}`
-        : savedFilePath;
-      const clip = await copyTextToClipboard(clipboardPayload);
       copiedToClipboard = clip.ok;
       clipboardError = clip.error;
     }
@@ -530,6 +537,7 @@ server.registerTool(
       structuredContent: {
         ok: true,
         outputMode: effective.outputMode,
+        fileModePrefixPlacement: effective.fileModePrefixPlacement,
         savedFilePath: savedFilePath || null,
         copiedToClipboard,
         clipboardError: clipboardError || null,
