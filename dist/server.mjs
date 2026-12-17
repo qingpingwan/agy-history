@@ -22469,7 +22469,17 @@ function mergeSettings(base, patch) {
   const merged = { ...base };
   for (const [k, v] of Object.entries(patch)) {
     if (v !== void 0) {
-      merged[k] = v;
+      if (k === "prefixPromptSlots" && Array.isArray(v)) {
+        merged.prefixPromptSlots = [
+          typeof v[0] === "string" ? v[0] : base.prefixPromptSlots[0],
+          typeof v[1] === "string" ? v[1] : base.prefixPromptSlots[1],
+          typeof v[2] === "string" ? v[2] : base.prefixPromptSlots[2]
+        ];
+      } else if (k === "activePrefixSlot" && typeof v === "number") {
+        merged.activePrefixSlot = v === 1 || v === 2 ? v : 0;
+      } else {
+        merged[k] = v;
+      }
     }
   }
   return merged;
@@ -22516,8 +22526,8 @@ var exportSettingsPatchSchema = {
   includeMetadata: external_exports.boolean().optional(),
   includeTimestamps: external_exports.boolean().optional(),
   prefixPrompt: external_exports.string().optional(),
-  prefixPromptSlots: external_exports.tuple([external_exports.string(), external_exports.string(), external_exports.string()]).optional(),
-  activePrefixSlot: external_exports.union([external_exports.literal(0), external_exports.literal(1), external_exports.literal(2)]).optional(),
+  prefixPromptSlots: external_exports.array(external_exports.string()).optional(),
+  activePrefixSlot: external_exports.number().int().min(0).max(2).optional(),
   filenamePattern: external_exports.enum(["date-title", "title-id", "id"]).optional()
 };
 server.registerTool(

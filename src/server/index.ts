@@ -43,12 +43,22 @@ function loadUiHtml(): string {
   return `<!doctype html><html><body><h3>AGY History Manager UI bundle not found.</h3></body></html>`;
 }
 
-function mergeSettings(base: ExportSettings, patch?: Partial<ExportSettings>): ExportSettings {
+function mergeSettings(base: ExportSettings, patch?: Record<string, unknown>): ExportSettings {
   if (!patch) return { ...base };
   const merged: ExportSettings = { ...base };
   for (const [k, v] of Object.entries(patch)) {
     if (v !== undefined) {
-      (merged as unknown as Record<string, unknown>)[k] = v;
+      if (k === 'prefixPromptSlots' && Array.isArray(v)) {
+        merged.prefixPromptSlots = [
+          typeof v[0] === 'string' ? v[0] : base.prefixPromptSlots[0],
+          typeof v[1] === 'string' ? v[1] : base.prefixPromptSlots[1],
+          typeof v[2] === 'string' ? v[2] : base.prefixPromptSlots[2],
+        ];
+      } else if (k === 'activePrefixSlot' && typeof v === 'number') {
+        merged.activePrefixSlot = v === 1 || v === 2 ? v : 0;
+      } else {
+        (merged as unknown as Record<string, unknown>)[k] = v;
+      }
     }
   }
   return merged;
@@ -100,8 +110,8 @@ const exportSettingsPatchSchema = {
   includeMetadata: z.boolean().optional(),
   includeTimestamps: z.boolean().optional(),
   prefixPrompt: z.string().optional(),
-  prefixPromptSlots: z.tuple([z.string(), z.string(), z.string()]).optional(),
-  activePrefixSlot: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
+  prefixPromptSlots: z.array(z.string()).optional(),
+  activePrefixSlot: z.number().int().min(0).max(2).optional(),
   filenamePattern: z.enum(['date-title', 'title-id', 'id']).optional(),
 };
 
@@ -274,7 +284,7 @@ server.registerTool(
     inputSchema: exportSettingsPatchSchema,
   },
   async (patch) => {
-    const settings = settingsStore.update(patch);
+    const settings = settingsStore.update(patch as Partial<ExportSettings>);
     return {
       content: [{ type: 'text', text: `Updated settings:\n${JSON.stringify(settings, null, 2)}` }],
       structuredContent: { settings },
@@ -662,7 +672,7 @@ server.registerTool(
     _meta: APP_ONLY_META,
   },
   async ({ settings, reset }) => {
-    const updated = reset ? settingsStore.reset() : settingsStore.update(settings);
+    const updated = reset ? settingsStore.reset() : settingsStore.update(settings as Partial<ExportSettings>);
     return {
       content: [{ type: 'text', text: 'OK' }],
       structuredContent: { settings: updated },
