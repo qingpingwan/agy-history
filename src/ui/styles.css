@@ -222,6 +222,89 @@ html, body, #root {
   flex-shrink: 0;
 }
 
+/* Quick Export Bar for pinned aux_pane & global */
+.quick-export-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--bg-info);
+  border-bottom: 1px solid var(--border-primary);
+  flex-shrink: 0;
+}
+
+.quick-export-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.quick-export-title {
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quick-export-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.btn-quick-export {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+  padding: 6px 12px;
+  flex-shrink: 0;
+}
+
+.btn-quick-export:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.btn-quick-export.just-done {
+  background: #059669;
+  border-color: #059669;
+}
+
+.compact-project-select {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+}
+
+.workspace.compact {
+  flex-direction: column;
+}
+
+.workspace.compact .list-pane {
+  border-right: none;
+  flex: 1;
+  min-width: 0;
+}
+
+.workspace.compact .detail-pane {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  flex: 1;
+}
+
 /* Main Layout */
 .workspace {
   display: flex;

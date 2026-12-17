@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
+  ArrowLeft,
   Check,
   Copy,
   Download,
@@ -26,6 +27,7 @@ import {
   Star,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   ConversationItem,
@@ -109,6 +111,12 @@ export function App() {
   const [activeTab, setActiveTab] = useState<'manager' | 'settings'>('manager');
   const [loading, setLoading] = useState(true);
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
+  const [isCompact, setIsCompact] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 760 : false,
+  );
+  const [activeConv, setActiveConv] = useState<ConversationItem | null>(null);
+  const [quickExporting, setQuickExporting] = useState(false);
+  const [quickExportDone, setQuickExportDone] = useState(false);
 
   const [apiConnected, setApiConnected] = useState(true);
   const [apiError, setApiError] = useState<string | undefined>();
@@ -167,6 +175,11 @@ export function App() {
       setCurrentProjectId(data.currentProjectId);
       setProjects(data.projects || []);
       setConversations(data.conversations || []);
+      const detectedActive =
+        (data.conversations || []).find((c) => c.id === data.currentConversationId || c.isCurrent) ||
+        (data.conversations || [])[0] ||
+        null;
+      setActiveConv(detectedActive);
       if (data.settings) {
         setSettings(data.settings);
         setSettingsDirty(false);
@@ -209,6 +222,46 @@ export function App() {
         setLoading(false);
       });
   }, [showToast]);
+
+  useEffect(() => {
+    const onResize = () => setIsCompact(window.innerWidth <= 760);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const refreshActiveConversation = useCallback(async () => {
+    if (!connected) return;
+    try {
+      const res = await callTool<{ activeConversation: ConversationItem | null }>(
+        'app_get_active_conversation',
+      );
+      if (res.activeConversation) {
+        setActiveConv(res.activeConversation);
+      }
+    } catch {
+      // ignore transient poll errors
+    }
+  }, [connected, callTool]);
+
+  useEffect(() => {
+    if (!connected) return;
+    const onFocus = () => {
+      refreshActiveConversation();
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'visible') refreshActiveConversation();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVis);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refreshActiveConversation();
+    }, 5000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVis);
+      window.clearInterval(timer);
+    };
+  }, [connected, refreshActiveConversation]);
 
   useEffect(() => {
     if (connected) {
@@ -448,6 +501,56 @@ export function App() {
     }
   };
 
+  const handleQuickExportActive = async () => {
+    setQuickExporting(true);
+    try {
+      const res = await callTool<{
+        ok: boolean;
+        conversationId: string;
+        title: string;
+        projectName: string;
+        outputMode: OutputMode;
+        fileModePrefixPlacement?: FileModePrefixPlacement;
+        savedFilePath: string | null;
+        copiedToClipboard: boolean;
+        clipboardError: string | null;
+        fallbackCopyText: string | null;
+      }>('app_export_active_conversation', settings ? { settingsOverride: settings } : {});
+
+      let copied = res.copiedToClipboard;
+      if (!copied && res.fallbackCopyText && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(res.fallbackCopyText);
+          copied = true;
+        } catch {
+          // ignore
+        }
+      }
+
+      const msgs: string[] = [`「${res.title}」`];
+      if (res.savedFilePath) msgs.push(`已保存: ${res.savedFilePath}`);
+      if (copied) {
+        if (res.outputMode === 'file') {
+          msgs.push(
+            res.fileModePrefixPlacement === 'file_only' ? '已复制文件路径' : '已复制引导语与路径',
+          );
+        } else {
+          msgs.push('已复制到剪贴板');
+        }
+      } else if (res.clipboardError) {
+        msgs.push(`剪贴板失败: ${res.clipboardError}`);
+      }
+      showToast(msgs.join(' | '), copied || res.savedFilePath ? 'success' : 'error');
+      setQuickExportDone(true);
+      window.setTimeout(() => setQuickExportDone(false), 1800);
+      refreshActiveConversation();
+    } catch (err) {
+      showToast(`一键导出失败: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    } finally {
+      setQuickExporting(false);
+    }
+  };
+
   const handleAttachToCurrentChat = async () => {
     if (!appRef.current || !previewData || !selectedConv) return;
     try {
@@ -569,54 +672,109 @@ export function App() {
       )}
 
       {activeTab === 'manager' ? (
-        <div className="workspace">
-          {/* Left Sidebar: Projects */}
-          <aside className="projects-sidebar">
-            <div className="sidebar-header">项目空间 ({projects.length})</div>
-            <div className="projects-list">
-              <button
-                className={`project-item ${selectedProjectId === 'all' ? 'active' : ''}`}
-                onClick={() => setSelectedProjectId('all')}
-              >
-                <span className="project-name-wrap">
-                  <FolderKanban size={14} />
-                  <span className="project-name">全部项目</span>
+        <>
+          {/* Quick Export Bar: 1-click export of the currently viewed conversation */}
+          <div className="quick-export-bar">
+            <div className="quick-export-info">
+              <span className="badge badge-current">当前对话</span>
+              <span className="quick-export-title" title={activeConv?.title || '未检测到活跃对话'}>
+                {activeConv ? activeConv.title : '正在检测当前对话...'}
+              </span>
+              {!isCompact && activeConv && (
+                <span className="quick-export-meta">
+                  {activeConv.projectName} · {settings?.outputMode === 'file' ? '保存文件' : '复制文本'}
                 </span>
-                <span className="project-counts">
-                  <span className="count-pill">{conversations.length}</span>
-                </span>
-              </button>
+              )}
+            </div>
+            <button
+              className={`btn btn-quick-export ${quickExportDone ? 'just-done' : ''}`}
+              disabled={quickExporting || !activeConv}
+              onClick={handleQuickExportActive}
+              title="自动检测当前正在查看的对话并按当前设置一键导出"
+            >
+              {quickExportDone ? (
+                <>
+                  <Check size={13} /> 已导出
+                </>
+              ) : (
+                <>
+                  <Zap size={13} />
+                  {quickExporting
+                    ? '导出中...'
+                    : settings?.outputMode === 'file'
+                      ? '一键导出当前对话'
+                      : '一键复制当前对话'}
+                </>
+              )}
+            </button>
+          </div>
 
-              {projects.map((p) => (
+          <div className={`workspace ${isCompact ? 'compact' : ''}`}>
+          {/* Left Sidebar: Projects (hidden in compact aux_pane, replaced by dropdown) */}
+          {!isCompact && (
+            <aside className="projects-sidebar">
+              <div className="sidebar-header">项目空间 ({projects.length})</div>
+              <div className="projects-list">
                 <button
-                  key={p.id}
-                  className={`project-item ${selectedProjectId === p.id ? 'active' : ''}`}
-                  onClick={() => setSelectedProjectId(p.id)}
-                  title={p.folderPath || p.id}
+                  className={`project-item ${selectedProjectId === 'all' ? 'active' : ''}`}
+                  onClick={() => setSelectedProjectId('all')}
                 >
                   <span className="project-name-wrap">
-                    <Folder size={14} />
-                    <span className="project-name">
-                      {p.name}
-                      {p.id === currentProjectId ? ' ★' : ''}
-                    </span>
+                    <FolderKanban size={14} />
+                    <span className="project-name">全部项目</span>
                   </span>
                   <span className="project-counts">
-                    {p.archivedCount > 0 && (
-                      <span title={`含 ${p.archivedCount} 条已归档`} style={{ fontSize: 10 }}>
-                        📦{p.archivedCount}
-                      </span>
-                    )}
-                    <span className="count-pill">{p.totalCount}</span>
+                    <span className="count-pill">{conversations.length}</span>
                   </span>
                 </button>
-              ))}
-            </div>
-          </aside>
+
+                {projects.map((p) => (
+                  <button
+                    key={p.id}
+                    className={`project-item ${selectedProjectId === p.id ? 'active' : ''}`}
+                    onClick={() => setSelectedProjectId(p.id)}
+                    title={p.folderPath || p.id}
+                  >
+                    <span className="project-name-wrap">
+                      <Folder size={14} />
+                      <span className="project-name">
+                        {p.name}
+                        {p.id === currentProjectId ? ' ★' : ''}
+                      </span>
+                    </span>
+                    <span className="project-counts">
+                      {p.archivedCount > 0 && (
+                        <span title={`含 ${p.archivedCount} 条已归档`} style={{ fontSize: 10 }}>
+                          📦{p.archivedCount}
+                        </span>
+                      )}
+                      <span className="count-pill">{p.totalCount}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </aside>
+          )}
 
           {/* Center Pane: Conversations List */}
+          {(!isCompact || !selectedConv) && (
           <section className="list-pane">
             <div className="list-toolbar">
+              {isCompact && (
+                <select
+                  className="compact-project-select"
+                  value={selectedProjectId}
+                  onChange={(e) => setSelectedProjectId(e.target.value)}
+                >
+                  <option value="all">全部项目 ({conversations.length})</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.totalCount}
+                      {p.archivedCount > 0 ? ` · 含${p.archivedCount}归档` : ''})
+                    </option>
+                  ))}
+                </select>
+              )}
               <div className="search-box">
                 <Search size={13} />
                 <input
@@ -808,8 +966,10 @@ export function App() {
               )}
             </div>
           </section>
+          )}
 
           {/* Right Pane: Selected Conversation Preview & Copy/Export */}
+          {(!isCompact || selectedConv) && (
           <section className="detail-pane">
             {!selectedConv ? (
               <div className="empty-state">
@@ -823,6 +983,15 @@ export function App() {
               <>
                 <div className="detail-header">
                   <div className="detail-title-row">
+                    {isCompact && (
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => setSelectedConvId(null)}
+                        title="返回对话列表"
+                      >
+                        <ArrowLeft size={12} /> 返回
+                      </button>
+                    )}
                     <span className="detail-title" title={selectedConv.title}>
                       {selectedConv.title}
                     </span>
@@ -972,7 +1141,9 @@ export function App() {
               </>
             )}
           </section>
+          )}
         </div>
+        </>
       ) : (
         /* Settings View */
         <div className="settings-page">

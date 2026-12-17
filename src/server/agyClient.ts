@@ -7,6 +7,7 @@ export const GEMINI_DIR = path.join(os.homedir(), '.gemini');
 export const PROJECTS_DIR = path.join(GEMINI_DIR, 'config', 'projects');
 export const BRAIN_DIR = path.join(GEMINI_DIR, 'antigravity', 'brain');
 export const DAEMON_DIR = path.join(GEMINI_DIR, 'antigravity', 'daemon');
+export const ANNOTATIONS_DIR = path.join(GEMINI_DIR, 'antigravity', 'annotations');
 
 interface HubDiscoveryFile {
   pid?: number;
@@ -139,11 +140,46 @@ export function getTranscriptFileInfo(conversationId: string): {
   return { exists: false, sourceFile: 'none', sizeBytes: 0 };
 }
 
+export function detectActiveConversationId(): string | undefined {
+  const envId = process.env.ANTIGRAVITY_CONVERSATION_ID?.trim();
+  if (envId) return envId;
+
+  if (!fs.existsSync(ANNOTATIONS_DIR)) return undefined;
+  try {
+    const files = fs.readdirSync(ANNOTATIONS_DIR).filter((f) => f.endsWith('.pbtxt'));
+    let bestId: string | undefined;
+    let bestScore = -1;
+
+    for (const file of files) {
+      const full = path.join(ANNOTATIONS_DIR, file);
+      try {
+        const text = fs.readFileSync(full, 'utf-8');
+        const m = text.match(/last_user_view_time\s*:\s*\{\s*seconds\s*:\s*(\d+)(?:\s+nanos\s*:\s*(\d+))?/);
+        let score = 0;
+        if (m && m[1]) {
+          score = Number(m[1]) * 1000 + Math.floor((Number(m[2] || '0') || 0) / 1e6);
+        } else {
+          score = fs.statSync(full).mtimeMs;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestId = file.replace(/\.pbtxt$/, '');
+        }
+      } catch {
+        // skip unreadable annotation file
+      }
+    }
+    return bestId;
+  } catch {
+    return undefined;
+  }
+}
+
 export class AntigravityClient {
   private cachedEndpoint: ResolvedEndpoint | null = null;
 
   get currentConversationId(): string | undefined {
-    return process.env.ANTIGRAVITY_CONVERSATION_ID?.trim() || undefined;
+    return detectActiveConversationId();
   }
 
   get currentProjectId(): string | undefined {
@@ -418,11 +454,14 @@ export class AntigravityClient {
       }
     }
 
+    const currentConvObj = conversations.find((c) => c.id === currentId);
+    const activeProjectId = this.currentProjectId || currentConvObj?.projectId;
+
     const projects = Array.from(projectStats.values())
-      .filter((p) => p.totalCount > 0 || p.id === this.currentProjectId)
+      .filter((p) => p.totalCount > 0 || p.id === activeProjectId)
       .sort((a, b) => {
-        if (a.id === this.currentProjectId) return -1;
-        if (b.id === this.currentProjectId) return 1;
+        if (a.id === activeProjectId) return -1;
+        if (b.id === activeProjectId) return 1;
         if (a.id === 'outside-of-project') return 1;
         if (b.id === 'outside-of-project') return -1;
         return b.totalCount - a.totalCount || a.name.localeCompare(b.name);

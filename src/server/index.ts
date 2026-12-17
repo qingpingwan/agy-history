@@ -363,16 +363,115 @@ server.registerTool(
   async () => {
     const data = await agyClient.listAll(true);
     const settings = settingsStore.get();
+    const activeConv = data.conversations.find((c) => c.isCurrent) || data.conversations[0] || null;
+    const currentConversationId = activeConv?.id || agyClient.currentConversationId || null;
+    const currentProjectId = agyClient.currentProjectId || activeConv?.projectId || null;
     return {
       content: [{ type: 'text', text: 'OK' }],
       structuredContent: {
         apiConnected: data.apiConnected,
         apiError: data.apiError,
-        currentProjectId: agyClient.currentProjectId || null,
-        currentConversationId: agyClient.currentConversationId || null,
+        currentProjectId,
+        currentConversationId,
         projects: data.projects,
         conversations: data.conversations,
         settings,
+      },
+    };
+  },
+);
+
+server.registerTool(
+  'app_get_active_conversation',
+  {
+    title: 'App Get Active Conversation',
+    description: 'Detect the currently viewed Antigravity conversation in real time.',
+    inputSchema: {},
+    _meta: APP_ONLY_META,
+  },
+  async () => {
+    const activeId = agyClient.currentConversationId;
+    if (!activeId) {
+      return {
+        content: [{ type: 'text', text: 'OK' }],
+        structuredContent: { activeConversation: null },
+      };
+    }
+    const conv = await agyClient.getConversation(activeId);
+    return {
+      content: [{ type: 'text', text: 'OK' }],
+      structuredContent: { activeConversation: conv },
+    };
+  },
+);
+
+server.registerTool(
+  'app_export_active_conversation',
+  {
+    title: 'App Export Active Conversation',
+    description: 'Detect the currently viewed conversation in real time and export it immediately.',
+    inputSchema: {
+      settingsOverride: z.object(exportSettingsPatchSchema).optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ settingsOverride }) => {
+    const activeId = agyClient.currentConversationId;
+    if (!activeId) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: '未能检测到当前正在查看的对话' }],
+      };
+    }
+    const conv = await agyClient.getConversation(activeId);
+    if (!conv) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: `未找到当前会话: ${activeId}` }],
+      };
+    }
+    const effective = mergeSettings(settingsStore.get(), settingsOverride);
+    const formatted = formatConversationTranscript(conv, effective);
+
+    let savedFilePath: string | undefined;
+    let copiedToClipboard = false;
+    let clipboardError: string | undefined;
+    let clipboardPayload = formatted.content;
+
+    if (effective.outputMode === 'file') {
+      savedFilePath = saveTranscriptToFile(conv, formatted.content, effective);
+      if (effective.copyFilePathWhenFileMode && savedFilePath) {
+        const includePrefixInClipboard =
+          effective.fileModePrefixPlacement === 'clipboard_only' ||
+          effective.fileModePrefixPlacement === 'both';
+        clipboardPayload =
+          includePrefixInClipboard && effective.prefixPrompt.trim()
+            ? `${effective.prefixPrompt.trim()}\n\n对话历史文件路径: ${savedFilePath}`
+            : savedFilePath;
+        const clip = await copyTextToClipboard(clipboardPayload);
+        copiedToClipboard = clip.ok;
+        clipboardError = clip.error;
+      }
+    } else {
+      const clip = await copyTextToClipboard(formatted.content);
+      copiedToClipboard = clip.ok;
+      clipboardError = clip.error;
+    }
+
+    return {
+      content: [{ type: 'text', text: 'OK' }],
+      structuredContent: {
+        ok: true,
+        conversationId: conv.id,
+        title: conv.title,
+        projectName: conv.projectName,
+        outputMode: effective.outputMode,
+        fileModePrefixPlacement: effective.fileModePrefixPlacement,
+        savedFilePath: savedFilePath || null,
+        copiedToClipboard,
+        clipboardError: clipboardError || null,
+        stats: formatted.stats,
+        fallbackCopyText: clipboardPayload.length <= 200_000 ? clipboardPayload : null,
       },
     };
   },

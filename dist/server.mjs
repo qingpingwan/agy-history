@@ -21574,6 +21574,7 @@ var GEMINI_DIR = path.join(os.homedir(), ".gemini");
 var PROJECTS_DIR = path.join(GEMINI_DIR, "config", "projects");
 var BRAIN_DIR = path.join(GEMINI_DIR, "antigravity", "brain");
 var DAEMON_DIR = path.join(GEMINI_DIR, "antigravity", "daemon");
+var ANNOTATIONS_DIR = path.join(GEMINI_DIR, "antigravity", "annotations");
 function isPidAlive(pid) {
   if (!pid || pid <= 0) return false;
   try {
@@ -21639,10 +21640,41 @@ function getTranscriptFileInfo(conversationId) {
   }
   return { exists: false, sourceFile: "none", sizeBytes: 0 };
 }
+function detectActiveConversationId() {
+  const envId = process.env.ANTIGRAVITY_CONVERSATION_ID?.trim();
+  if (envId) return envId;
+  if (!fs.existsSync(ANNOTATIONS_DIR)) return void 0;
+  try {
+    const files = fs.readdirSync(ANNOTATIONS_DIR).filter((f) => f.endsWith(".pbtxt"));
+    let bestId;
+    let bestScore = -1;
+    for (const file of files) {
+      const full = path.join(ANNOTATIONS_DIR, file);
+      try {
+        const text = fs.readFileSync(full, "utf-8");
+        const m = text.match(/last_user_view_time\s*:\s*\{\s*seconds\s*:\s*(\d+)(?:\s+nanos\s*:\s*(\d+))?/);
+        let score = 0;
+        if (m && m[1]) {
+          score = Number(m[1]) * 1e3 + Math.floor((Number(m[2] || "0") || 0) / 1e6);
+        } else {
+          score = fs.statSync(full).mtimeMs;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestId = file.replace(/\.pbtxt$/, "");
+        }
+      } catch {
+      }
+    }
+    return bestId;
+  } catch {
+    return void 0;
+  }
+}
 var AntigravityClient = class {
   cachedEndpoint = null;
   get currentConversationId() {
-    return process.env.ANTIGRAVITY_CONVERSATION_ID?.trim() || void 0;
+    return detectActiveConversationId();
   }
   get currentProjectId() {
     return process.env.ANTIGRAVITY_PROJECT_ID?.trim() || void 0;
@@ -21882,9 +21914,11 @@ var AntigravityClient = class {
         entry.activeCount += 1;
       }
     }
-    const projects = Array.from(projectStats.values()).filter((p) => p.totalCount > 0 || p.id === this.currentProjectId).sort((a, b) => {
-      if (a.id === this.currentProjectId) return -1;
-      if (b.id === this.currentProjectId) return 1;
+    const currentConvObj = conversations.find((c) => c.id === currentId);
+    const activeProjectId = this.currentProjectId || currentConvObj?.projectId;
+    const projects = Array.from(projectStats.values()).filter((p) => p.totalCount > 0 || p.id === activeProjectId).sort((a, b) => {
+      if (a.id === activeProjectId) return -1;
+      if (b.id === activeProjectId) return 1;
       if (a.id === "outside-of-project") return 1;
       if (b.id === "outside-of-project") return -1;
       return b.totalCount - a.totalCount || a.name.localeCompare(b.name);
@@ -22686,16 +22720,107 @@ server.registerTool(
   async () => {
     const data = await agyClient.listAll(true);
     const settings = settingsStore.get();
+    const activeConv = data.conversations.find((c) => c.isCurrent) || data.conversations[0] || null;
+    const currentConversationId = activeConv?.id || agyClient.currentConversationId || null;
+    const currentProjectId = agyClient.currentProjectId || activeConv?.projectId || null;
     return {
       content: [{ type: "text", text: "OK" }],
       structuredContent: {
         apiConnected: data.apiConnected,
         apiError: data.apiError,
-        currentProjectId: agyClient.currentProjectId || null,
-        currentConversationId: agyClient.currentConversationId || null,
+        currentProjectId,
+        currentConversationId,
         projects: data.projects,
         conversations: data.conversations,
         settings
+      }
+    };
+  }
+);
+server.registerTool(
+  "app_get_active_conversation",
+  {
+    title: "App Get Active Conversation",
+    description: "Detect the currently viewed Antigravity conversation in real time.",
+    inputSchema: {},
+    _meta: APP_ONLY_META
+  },
+  async () => {
+    const activeId = agyClient.currentConversationId;
+    if (!activeId) {
+      return {
+        content: [{ type: "text", text: "OK" }],
+        structuredContent: { activeConversation: null }
+      };
+    }
+    const conv = await agyClient.getConversation(activeId);
+    return {
+      content: [{ type: "text", text: "OK" }],
+      structuredContent: { activeConversation: conv }
+    };
+  }
+);
+server.registerTool(
+  "app_export_active_conversation",
+  {
+    title: "App Export Active Conversation",
+    description: "Detect the currently viewed conversation in real time and export it immediately.",
+    inputSchema: {
+      settingsOverride: external_exports.object(exportSettingsPatchSchema).optional()
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ settingsOverride }) => {
+    const activeId = agyClient.currentConversationId;
+    if (!activeId) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: "\u672A\u80FD\u68C0\u6D4B\u5230\u5F53\u524D\u6B63\u5728\u67E5\u770B\u7684\u5BF9\u8BDD" }]
+      };
+    }
+    const conv = await agyClient.getConversation(activeId);
+    if (!conv) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: `\u672A\u627E\u5230\u5F53\u524D\u4F1A\u8BDD: ${activeId}` }]
+      };
+    }
+    const effective = mergeSettings(settingsStore.get(), settingsOverride);
+    const formatted = formatConversationTranscript(conv, effective);
+    let savedFilePath;
+    let copiedToClipboard = false;
+    let clipboardError;
+    let clipboardPayload = formatted.content;
+    if (effective.outputMode === "file") {
+      savedFilePath = saveTranscriptToFile(conv, formatted.content, effective);
+      if (effective.copyFilePathWhenFileMode && savedFilePath) {
+        const includePrefixInClipboard = effective.fileModePrefixPlacement === "clipboard_only" || effective.fileModePrefixPlacement === "both";
+        clipboardPayload = includePrefixInClipboard && effective.prefixPrompt.trim() ? `${effective.prefixPrompt.trim()}
+
+\u5BF9\u8BDD\u5386\u53F2\u6587\u4EF6\u8DEF\u5F84: ${savedFilePath}` : savedFilePath;
+        const clip = await copyTextToClipboard(clipboardPayload);
+        copiedToClipboard = clip.ok;
+        clipboardError = clip.error;
+      }
+    } else {
+      const clip = await copyTextToClipboard(formatted.content);
+      copiedToClipboard = clip.ok;
+      clipboardError = clip.error;
+    }
+    return {
+      content: [{ type: "text", text: "OK" }],
+      structuredContent: {
+        ok: true,
+        conversationId: conv.id,
+        title: conv.title,
+        projectName: conv.projectName,
+        outputMode: effective.outputMode,
+        fileModePrefixPlacement: effective.fileModePrefixPlacement,
+        savedFilePath: savedFilePath || null,
+        copiedToClipboard,
+        clipboardError: clipboardError || null,
+        stats: formatted.stats,
+        fallbackCopyText: clipboardPayload.length <= 2e5 ? clipboardPayload : null
       }
     };
   }
